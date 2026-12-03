@@ -116,7 +116,10 @@ Silicon Mac pulls the native image — no `--platform`, no emulation. The first 
 downloads the image and then the managed components, so it is the one slow run.
 
 The port differs by host and is the first argument to `flash.sh`: `/dev/cu.usbmodem…` on macOS,
-`/dev/ttyACM0` on Linux and WSL. On macOS use the `cu.` device, not `tty.`. `scripts/testctl.py`
+`/dev/ttyACM0` on Linux and WSL. On macOS use the `cu.` device, not `tty.`, and list them with
+`ls /dev/cu.*`. Both chips can appear there: `cu.usbmodem…` is the S3 and flashes,
+`cu.usbserial…` is the other MCU and cannot. If neither appears, the cable is charge-only or the
+plug is in the wrong orientation. `scripts/testctl.py`
 has no port argument — it reads `KNOB_PORT`, defaulting to `/dev/ttyACM0`.
 
 Everything else is optional and only needed for the job it does: `ffmpeg` for `testctl.py snap`,

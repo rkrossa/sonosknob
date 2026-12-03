@@ -3,6 +3,7 @@
 // returns; this file is what actually blocks on sockets and HTTP. See
 // sonos_ctl_priv.h and sonos_ctl.h's threading note.
 #include <string.h>
+#include "sonos_ctl_pending.h"
 #include "sonos_ctl_priv.h"
 #include "net.h"
 #include "esp_log.h"
@@ -15,6 +16,9 @@ static const char *TAG = "sonos_ctl_task";
 // A knob spin posts one SET_VOLUME per detent while a 2 s discovery may be in
 // front of them; 8 slots dropped the tail of a fast turn, which is exactly the
 // command whose value the user ends up looking at.
+// Not a knob to turn when the queue fills: a producer that outruns the worker fills any depth,
+// and a deeper queue only buys more seconds of the user's commands queueing behind stale
+// housekeeping before the same failure. The two rules in sonos_ctl_pending.h are what bound it.
 #define CMD_QUEUE_LEN 16
 // Measured need: one esp_http_client call (POST or GET) plus cJSON-free XML
 // parsing over the shared PSRAM buffers, no LVGL calls from this task.
@@ -34,7 +38,12 @@ static TaskHandle_t s_task;
 static void dispatch(const ctl_cmd_t *cmd) {
     switch (cmd->kind) {
         case CTL_CMD_DISCOVER:    ctl_discover_run(); break;
-        case CTL_CMD_REFRESH_PLAYER: ctl_refresh_run(cmd->uuid); break;
+        // Cleared before the I/O (like SET_VOLUME's take below) so a refresh asked for while
+        // this one runs queues one entry rather than being lost. See sonos_ctl_pending.h.
+        case CTL_CMD_REFRESH_PLAYER:
+            ctl_state_clear_refresh(cmd->uuid);
+            ctl_refresh_run(cmd->uuid);
+            break;
         case CTL_CMD_BROWSE:      ctl_browse_run(cmd->list_kind, cmd->uuid, cmd->start_index); break;
         // cmd->volume is stale by the time this runs (sonos_ctl_set_volume coalesces a fast
         // turn into one queue entry per room); ctl_state_take_volume() reads the latest value.
@@ -95,10 +104,25 @@ void ctl_task_start(void) {
 // Non-blocking by construction: a full queue drops the command rather than
 // stalling whoever is calling from the LVGL task. Losing a rare command under
 // heavy load is better than freezing the UI.
+//
+// Which command is lost is not left to arrival order. The last SONOS_CMD_QUEUE_RESERVE slots
+// belong to the owner: housekeeping (discover/refresh/browse, all posted by a timer) stands
+// aside there, so a backlog of timer work can never be the reason a turn or a tap does
+// nothing. A refused refresh costs one second of staleness; a dropped tap costs the knob.
 bool ctl_task_post(const ctl_cmd_t *cmd) {
     if (!s_cmd_queue) { return false; }
+    if (!sonos_cmd_admit(cmd->kind, uxQueueSpacesAvailable(s_cmd_queue))) {
+        // Housekeeping standing aside is the design working, not a fault: debug, not warn.
+        // A user command reaching here means the queue is genuinely full with user commands.
+        if (sonos_cmd_is_user_intent(cmd->kind)) {
+            ESP_LOGE(TAG, "command queue full, dropping user command kind=%d", (int)cmd->kind);
+        } else {
+            ESP_LOGD(TAG, "queue near full, deferring housekeeping kind=%d", (int)cmd->kind);
+        }
+        return false;
+    }
     if (xQueueSend(s_cmd_queue, cmd, 0) != pdTRUE) {
-        ESP_LOGW(TAG, "command queue full, dropping kind=%d", (int)cmd->kind);
+        ESP_LOGE(TAG, "command queue full, dropping kind=%d", (int)cmd->kind);
         return false;
     }
     return true;
