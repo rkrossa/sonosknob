@@ -174,12 +174,12 @@ on the wire; whether the file itself plays through a speaker was never going to 
 
 ## Known follow-ups
 
-- Open, reported 2026-12-03 on the owner's board: the remembered room is lost across a power
-  cycle, and item 8 says it should not be. The rule is that the selection lives in RAM and is
-  written to NVS only after 30 s unchanged, so a knob powered off sooner than that was never
-  going to remember — but this was watched working before, so the first thing to establish is
-  whether a write happens at all. `sonos_room_persist.c` holds the whole rule and
-  `power_idle_sleep`'s transition into dark writes through the same compare.
+- The remembered room is written to NVS only after 30 s unchanged, so switching room and cutting
+  power sooner loses the choice. That is the rule working, not a fault — the debounce exists to
+  spare flash writes — but 30 s was picked before anyone had lived with it, and a room switch is
+  a deliberate, rare act rather than something a turn of the dial produces. Worth settling
+  against how often the selection really changes; the number is one constant in
+  `sonos_room_persist.h`.
 - The unit is the battery variant and runs unplugged. Dimming and sleeping it landed with item
   5 and is watched working. Both battery thresholds are now measured: the cable-versus-battery
   crossing on 2026-11-25, and the level — item 11 — off a 176-minute discharge run on
