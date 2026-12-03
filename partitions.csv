@@ -1,0 +1,15 @@
+# Custom partition table (plan §3.5). Audio recordings go to microSD, NEVER to SPIFFS.
+# Name,     Type, SubType, Offset, Size
+nvs,        data, nvs,     ,       24K
+phy_init,   data, phy,     ,       4K
+factory,    app,  factory, ,       9M
+storage,    data, spiffs,  ,       4M
+# Unattended battery discharge recorder (components/power/power_drain_log.c, gated out of the
+# shipped image by CONFIG_KNOB_POWER_DRAIN_RIG — see Kconfig and README item 11). Append-only:
+# erased once on arm, then 8-byte records written straight into the erased region. 512K / 8 B =
+# 65536 samples = ~18 h at 1 Hz. Last in the table, so adding it moved no existing partition: it
+# runs 0xd10000-0xd90000, leaving 2496 K of the 16 M flash free. Kept here either way, rig on or
+# off: a partition row costs no bytes in the image, only flash layout, so a measurement build
+# stays a plain app-only reflash (scripts/flash.sh app) rather than one needing the bootloader and
+# partition table reflashed too for a different table.
+drain,      data, undefined, ,     512K

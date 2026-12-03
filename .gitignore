@@ -1,0 +1,11 @@
+# ESP-IDF build outputs and downloaded managed components (dependencies.lock IS committed).
+build/
+managed_components/
+sdkconfig
+sdkconfig.old
+
+# Host unit-test binaries.
+test/host/build/
+
+# Session notes from the Remember plugin: working history, not part of the product.
+.remember/

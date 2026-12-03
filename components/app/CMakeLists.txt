@@ -1,0 +1,21 @@
+idf_component_register(
+    SRCS "app.c" "app_nav.c" "app_room_icon.c" "app_icon.c" "app_battery_icon.c"
+         "app_position.c" "app_volume.c" "app_volume_rooms.c" "app_time_fmt.c" "app_list_scroll.c"
+         "app_group_rooms.c"
+         "app_now_playing_visibility.c" "app_demo_gate.c" "app_demo_button.c" "app_list_load_state.c"
+         "app_musik_browse_gate.c"
+         "app_queue_text.c"
+         "app_marquee.c" "app_marquee_label.c"
+         "app_art_cache.c" "app_art_decide.c" "app_musik_art.c"
+         "app_art_format.c" "app_art_decode.c" "app_art_jpeg.c"
+         "app_art_png.c" "app_art_png_pure.c"
+         "app_touch_feedback.c" "app_touch_feedback_apply.c"
+         "app_screen.c" "app_screen_musik.c"
+         "app_screen_now_playing.c" "app_screen_now_playing_controls.c"
+         "app_screen_group_rooms.c" "app_screen_queue.c" "app_screen_volume.c" "app_room_overlay.c"
+         "app_room_overlay_text.c"
+         "app_musik_choice_overlay.c" "app_screen_provision.c" "app_screen_provision_qr.c"
+    INCLUDE_DIRS "include"
+    PRIV_INCLUDE_DIRS "."
+    REQUIRES ui theme haptic net sonos board power nvs_flash esp_timer
+)

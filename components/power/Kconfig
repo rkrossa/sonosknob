@@ -1,0 +1,18 @@
+menu "Knob power measurement"
+
+config KNOB_POWER_DRAIN_RIG
+    bool "Unattended discharge rig (drain partition, power-log ring buffer, bench verbs)"
+    default n
+    help
+        Builds the unattended discharge recorder (components/power/power_drain.c,
+        power_drain_log.c: the `drain` partition, 1 Hz sampling, arm/clear, and the idle-sleep
+        inhibit that holds the display lit while armed), the board_power 30 s ring buffer behind
+        `power log`, and the testctl verbs that drive them: `power drain`, `power drain arm`,
+        `power drain clear`, `power log`. This is a measurement campaign, not part of the shipped
+        product — off by default, and only worth turning back on when the cell needs measuring
+        again (README item 11).
+
+        `power cable auto|on|off` and `power idle` are a separate bench tool for the day-to-day
+        idle/dim/sleep timings (README item 5) and are unaffected by this option.
+
+endmenu
