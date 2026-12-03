@@ -122,6 +122,13 @@ The port differs by host and is the first argument to `flash.sh`: `/dev/cu.usbmo
 plug is in the wrong orientation. `scripts/testctl.py`
 has no port argument — it reads `KNOB_PORT`, defaulting to `/dev/ttyACM0`.
 
+The firmware logs to that same port, so `cat /dev/cu.usbmodem…` (or `cat /dev/ttyACM0`) in a
+spare terminal is a live view of what the knob is doing — discovery, every browse, every SOAP
+call that failed with the player's own fault code, and the command queue when it drops
+something. It costs nothing and it is the fastest way to tell a network problem from a firmware
+one. Close it before running `testctl.py`: two readers on one serial port interleave and both
+get half the bytes.
+
 Everything else is optional and only needed for the job it does: `ffmpeg` for `testctl.py snap`,
 and Node plus `python3 -m pip install fonttools` for `gen-fonts.sh`.
 
@@ -167,6 +174,12 @@ on the wire; whether the file itself plays through a speaker was never going to 
 
 ## Known follow-ups
 
+- Open, reported 2026-12-03 on the owner's board: the remembered room is lost across a power
+  cycle, and item 8 says it should not be. The rule is that the selection lives in RAM and is
+  written to NVS only after 30 s unchanged, so a knob powered off sooner than that was never
+  going to remember — but this was watched working before, so the first thing to establish is
+  whether a write happens at all. `sonos_room_persist.c` holds the whole rule and
+  `power_idle_sleep`'s transition into dark writes through the same compare.
 - The unit is the battery variant and runs unplugged. Dimming and sleeping it landed with item
   5 and is watched working. Both battery thresholds are now measured: the cable-versus-battery
   crossing on 2026-11-25, and the level — item 11 — off a 176-minute discharge run on
