@@ -2,8 +2,24 @@
 # Flash from the HOST with esptool over the ESP32-S3's native USB (the Docker image has no serial
 # access, so `idf.py flash` from the container does not work).
 #   scripts/flash.sh [port] [app]
-#     port  serial device, default /dev/ttyACM0 (the S3 enumerates as 303a:1001)
+#     port  serial device, default /dev/ttyACM0. The port is the FIRST argument: `flash.sh app`
+#           reads "app" as the port and fails.
 #     app   write only the app image at 0x10000 (after the first full flash)
+#
+# Finding the port:
+#   Linux        ls /dev/ttyACM*   the S3 is usually /dev/ttyACM0, usb id 303a:1001.
+#   macOS        ls /dev/cu.*      cu.usbmodem… is the S3. cu.usbserial… is the board's other
+#                                  MCU and cannot flash. Use the cu. device, never tty.
+#   Windows 11   through WSL, which is the only supported path — this script is bash and the
+#                esptool build it fetches is a Linux or macOS binary. The device is invisible to
+#                WSL until Windows hands it over:
+#                    usbipd list                          find the busid
+#                    usbipd attach --wsl --busid <id>     then ls /dev/ttyACM*
+#                Detaching happens on unplug, so this is repeated after every power cycle.
+# Nothing appears at all? On this board the USB-C plug orientation picks the chip, so turn the
+# connector 180 degrees and look again — 303a:1001 is the S3 you want, 1a86:7523 is not. Still
+# nothing: the cable is charge-only, which is common and invisible. Last resort, hold BOOT while
+# tapping RESET to force the ROM loader.
 # --no-stub is mandatory on this board's USB-Serial/JTAG; the flasher stub hangs. USB CDC ignores
 # baud, so there is nothing to tune. The first flash must be the full set so the 16 MB partition
 # table gets written.
