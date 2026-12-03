@@ -189,6 +189,14 @@ run_suite test_sonos_ctl_pure \
   "$ROOT/components/sonos/sonos_ctl_pure.c" \
   -I"$ROOT/components/sonos/include"
 
+# Worker-queue posting rules: at most one queue entry per room for the idempotent kinds
+# (volume, refresh — a 1 Hz refresh slower than 1 s used to fill the queue and take the owner's
+# own commands down with it), and the reserve that keeps the last slots for a turn or a tap.
+run_suite test_sonos_ctl_pending \
+  "$HOST/test_sonos_ctl_pending.c" \
+  "$ROOT/components/sonos/sonos_ctl_pending.c" \
+  -I"$ROOT/components/sonos/include" -I"$ROOT/components/sonos"
+
 # Backend mux: sonos_ctl_* forwards to upnp by default, to demo once sonos_ctl_demo_enable()
 # is called — against fake sonos_upnp_*/sonos_demo_* backends that record which was called.
 run_suite test_sonos_ctl_mux \

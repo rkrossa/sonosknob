@@ -9,3 +9,6 @@ test/host/build/
 
 # Session notes from the Remember plugin: working history, not part of the product.
 .remember/
+
+# flash.sh's own pinned esptool, fetched and cached per host platform.
+.cache/

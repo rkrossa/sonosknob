@@ -195,6 +195,10 @@ void ctl_state_publish_list(sonos_list_t kind, const sonos_item_t *items, size_t
 // (see its coalescing note), with that pending slot cleared so the next detent posts a fresh
 // command instead of silently reusing it. 0 if nothing is pending for `uuid`.
 uint8_t ctl_state_take_volume(const char *uuid);
+// CTL_CMD_REFRESH_PLAYER's equivalent: drops uuid's pending-refresh flag (a refresh carries no
+// value, so there is nothing to return) so the next sonos_ctl_refresh_player() posts again.
+// Called at dispatch, before the refresh itself runs — see sonos_ctl_upnp.c.
+void ctl_state_clear_refresh(const char *uuid);
 // CTL_CMD_DUMP_POSITION's hand-off to sonos_ctl_poll_dump_position(): `data[0..len)` is the raw
 // SOAP response (or empty if the request itself failed, in which case ok is false — distinct
 // from a successful read whose body happens to be empty, which cannot occur for GetPositionInfo).

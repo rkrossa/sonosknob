@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include "sonos_ctl.h"
 #include "sonos_ctl_backend.h"
+#include "sonos_ctl_pending.h"
 #include "sonos_ctl_priv.h"
 #include "sonos_ctl_pure.h"
 #include "esp_attr.h"
@@ -54,29 +55,24 @@ static bool s_topo_pending;
 // Guarded by s_lock like everything else published to the UI.
 static char s_last_refresh_uuid[SONOS_UUID_LEN];
 
-// Coalesces a fast knob turn into one SET_VOLUME per room instead of one per detent: the
-// latest desired value per uuid, plus whether a command for it is already sitting in the
-// worker's queue. sonos_ctl_set_volume() only posts when `queued` was false; ctl_state_take_
-// volume() (worker side, dispatching that command) reads the latest value here rather than
-// whatever the queue entry carried, and clears `queued` so the next detent posts again.
-typedef struct {
-    char uuid[SONOS_UUID_LEN];
-    uint8_t volume;
-    bool queued;
-} pending_volume_t;
-static pending_volume_t s_pending_volume[SONOS_MAX_PLAYERS];
-static size_t s_pending_volume_count;
+// At most one queue entry per room for each of the two idempotent kinds — one rule
+// (sonos_ctl_pending.h), two sets, no second copy of the bookkeeping:
+//  - SET_VOLUME: a fast knob turn would otherwise post one command per detent, and every
+//    entry but the last carries a value nobody ever sees.
+//  - REFRESH_PLAYER: app_screen posts one per second while HOME is up; when a refresh's SOAP
+//    round trips take longer than a second, the unqueued version gained an entry per second
+//    until the queue was full and the owner's own commands were the ones being dropped.
+// Both are read fresh at dispatch (ctl_state_take_volume / ctl_state_clear_refresh), so a
+// coalesced command does everything the entries it replaced would have done.
+static sonos_pending_t s_pending_volume;
+static sonos_pending_t s_pending_refresh;
 
-// Caller holds s_lock. Household-sized linear scan (<= SONOS_MAX_PLAYERS), not hot.
-static pending_volume_t *find_or_add_pending_volume(const char *uuid) {
-    for (size_t i = 0; i < s_pending_volume_count; i++) {
-        if (0 == strcmp(s_pending_volume[i].uuid, uuid)) { return &s_pending_volume[i]; }
-    }
-    if (s_pending_volume_count >= SONOS_MAX_PLAYERS) { return NULL; }  // one slot per player, max
-    pending_volume_t *slot = &s_pending_volume[s_pending_volume_count++];
-    snprintf(slot->uuid, sizeof(slot->uuid), "%s", uuid);
-    slot->queued = false;
-    return slot;
+// Both marks are made under s_lock and both undos take it the same way; one helper so the
+// lock discipline is written once.
+static void unmark(sonos_pending_t *set, const char *uuid) {
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    sonos_pending_unmark(set, uuid);
+    xSemaphoreGive(s_lock);
 }
 
 void sonos_upnp_init(void) {
@@ -97,13 +93,20 @@ void sonos_upnp_discover(void) {
 }
 
 void sonos_upnp_refresh_player(const char *uuid) {
+    bool post;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     snprintf(s_last_refresh_uuid, sizeof(s_last_refresh_uuid), "%s", uuid);
+    post = sonos_pending_mark(&s_pending_refresh, uuid, 0);  // a refresh carries no value
     xSemaphoreGive(s_lock);
+    // A refresh for this room is already queued and will read the room's live state when it
+    // runs: a second one would do exactly what it does. See sonos_ctl_pending.h.
+    if (!post) { return; }
 
     ctl_cmd_t cmd = { .kind = CTL_CMD_REFRESH_PLAYER };
     snprintf(cmd.uuid, sizeof(cmd.uuid), "%s", uuid);
-    ctl_task_post(&cmd);
+    // A refused post leaves nothing in the queue to clear the mark, so clear it here or this
+    // room is never refreshed again (sonos_ctl_pending.h's unmark note).
+    if (!ctl_task_post(&cmd)) { unmark(&s_pending_refresh, uuid); }
 }
 
 bool sonos_upnp_poll_players(sonos_player_t *players, size_t cap, size_t *count) {
@@ -214,20 +217,20 @@ bool sonos_upnp_poll_list_window(sonos_item_t *items, size_t cap, size_t *count,
 }
 
 void sonos_upnp_set_volume(const char *uuid, uint8_t volume) {
-    bool already_queued;
+    bool post;
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    pending_volume_t *slot = find_or_add_pending_volume(uuid);
-    already_queued = slot && slot->queued;
-    if (slot) { slot->volume = volume; slot->queued = true; }
+    post = sonos_pending_mark(&s_pending_volume, uuid, volume);
     xSemaphoreGive(s_lock);
     // A command for this room is already in the worker's queue: it will pick up the value
     // just stored above when it runs, so posting a second one would only flood the queue
     // for no gain (see ctl_state_take_volume()).
-    if (already_queued) { return; }
+    if (!post) { return; }
 
     ctl_cmd_t cmd = { .kind = CTL_CMD_SET_VOLUME };
     snprintf(cmd.uuid, sizeof(cmd.uuid), "%s", uuid);
-    ctl_task_post(&cmd);
+    // Same as the refresh path: a refused post must not leave this room marked, or every later
+    // detent coalesces into a command that was never queued and the dial goes dead.
+    if (!ctl_task_post(&cmd)) { unmark(&s_pending_volume, uuid); }
 }
 
 void sonos_upnp_play_item(const char *uuid, const sonos_item_t *item) {
@@ -389,17 +392,19 @@ const sonos_item_t *ctl_state_take_item(void) {
 // next to): the LVGL task can still be coalescing a later detent into the same slot while the
 // worker reads it here, so both sides take s_lock.
 uint8_t ctl_state_take_volume(const char *uuid) {
-    uint8_t volume = 0;
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    for (size_t i = 0; i < s_pending_volume_count; i++) {
-        if (0 == strcmp(s_pending_volume[i].uuid, uuid)) {
-            volume = s_pending_volume[i].volume;
-            s_pending_volume[i].queued = false;
-            break;
-        }
-    }
+    uint8_t volume = sonos_pending_take(&s_pending_volume, uuid);
     xSemaphoreGive(s_lock);
     return volume;
+}
+
+// Cleared before ctl_refresh_run's I/O, not after: a refresh asked for while this one is in
+// flight then queues exactly one entry instead of being dropped, so the room's state is never
+// more than one round trip behind what the screen last asked for.
+void ctl_state_clear_refresh(const char *uuid) {
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    (void)sonos_pending_take(&s_pending_refresh, uuid);
+    xSemaphoreGive(s_lock);
 }
 
 void ctl_state_publish_dump(const char *data, size_t len, bool ok) {

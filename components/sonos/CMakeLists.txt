@@ -2,6 +2,7 @@ idf_component_register(
     SRCS "sonos_ssdp.c" "sonos_soap.c" "sonos_didl.c" "sonos_art.c" "sonos_topology.c" "sonos_model.c"
          "sonos_selection.c" "sonos_room_persist.c"
          "sonos_ctl_pure.c"
+         "sonos_ctl_pending.c"
          "sonos_ctl_mux.c"
          "sonos_demo_world.c"
          "sonos_ctl_demo.c"
