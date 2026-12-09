@@ -8,10 +8,10 @@
 #define BACKLIGHT_MIN_PCT 10u
 
 // The level backlight_init() drives and power_idle_sleep.c restores on leaving DARK — the one
-// place 80 % lives, so README item 5's LIT level never has to repeat the number.
-#define BACKLIGHT_DEFAULT_PCT 80u
+// place 100 % lives, so README item 5's LIT level never has to repeat the number.
+#define BACKLIGHT_DEFAULT_PCT 100u
 
-// Configure LEDC (20 kHz, 10-bit) and drive the default 80 %.
+// Configure LEDC (20 kHz, 10-bit) and drive the default 100 %.
 void backlight_init(void);
 
 // Set brightness 0-100 %; clamped to BACKLIGHT_MIN_PCT..100.

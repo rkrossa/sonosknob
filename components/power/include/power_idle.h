@@ -9,7 +9,7 @@
 #include <stdbool.h>
 
 typedef enum {
-    POWER_IDLE_LIT = 0,  // BACKLIGHT_DEFAULT_PCT (80 %), fully live
+    POWER_IDLE_LIT = 0,  // BACKLIGHT_DEFAULT_PCT (100 %), fully live
     POWER_IDLE_DIM,      // POWER_IDLE_DIM_PCT (15 %), still fully live
     POWER_IDLE_DARK,     // 0 %; battery also light-sleeps here, cable stays awake — see
                          // power_idle_swallows_input
