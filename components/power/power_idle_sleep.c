@@ -14,8 +14,14 @@
 #include "esp_sleep.h"
 #include "esp_timer.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 static const char *TAG = "power_idle";
+
+// ST77916 SLPIN settle (same figure as the init table's SLPOUT, see ui.c). Blocking here is free:
+// the LVGL lock is already released and the chip is about to light-sleep anyway.
+#define LCD_SLPIN_SETTLE_MS   120
 
 static power_idle_level_t     s_level = POWER_IDLE_LIT;
 static uint32_t                s_ms_since_input;
@@ -110,11 +116,13 @@ static uint32_t enter_dark_and_sleep(void)
 
     backlight_set_percent(0);
     ui_suspend();
+    ui_panel_sleep();
     knob_pause();
     arm_wake_sources();
 
     int64_t before_us = esp_timer_get_time();
     ui_unlock();
+    vTaskDelay(pdMS_TO_TICKS(LCD_SLPIN_SETTLE_MS));   // ST77916 SLPIN settle, legal to block here
     esp_err_t err = esp_light_sleep_start();
     if (!ui_lock(1000)) {
         ESP_LOGE(TAG, "no LVGL lock after wake — screen will not update");
@@ -181,12 +189,16 @@ power_idle_sleep_result_t power_idle_sleep_tick(uint32_t elapsed_ms)
 
     if (next == POWER_IDLE_DARK) {
         // Cable: dark panel, MCU stays awake — no sleep excursion, nothing to swallow. "The
-        // first detent sets the volume and lights the panel, exactly as it does from dim."
+        // first detent sets the volume and lights the panel, exactly as it does from dim." Mains
+        // power means no SLPIN settle to honour, so just stop the scan (ui_panel_off()), not the
+        // full ui_panel_sleep().
         backlight_set_percent(0);
+        ui_panel_off();
         s_level = next;
         return result;
     }
 
+    if (s_level == POWER_IDLE_DARK) { ui_panel_resume(); }   // leaving cable-dark: undo ui_panel_off()
     backlight_set_percent(next == POWER_IDLE_DIM ? POWER_IDLE_DIM_PCT : BACKLIGHT_DEFAULT_PCT);
     s_level = next;
     return result;

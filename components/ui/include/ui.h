@@ -38,3 +38,16 @@ void ui_resume(void);
 // whole screen, so a light-sleep wake restores the panel to what it showed before DARK instead
 // of whatever the hardware came back up in. Call with the lock held, after ui_resume().
 void ui_panel_resume(void);
+
+// Turns the ST77916 scan off (esp_lcd_panel_disp_on_off false) and nothing else: no delay, safe
+// to call under the LVGL lock. The cable-dark case — mains power, MCU stays awake — uses this
+// alone: stopping the scan is the whole win, and there is no SLPIN settle to honour. ui_panel_sleep()
+// below calls this too, so it is the one place the disp-off happens.
+void ui_panel_off(void);
+
+// ui_panel_off() plus the ST77916's own SLPIN (0x10). Still no delay and no lock juggling here —
+// the caller (power_idle_sleep.c's enter_dark_and_sleep(), battery path only) does its settle
+// delay after releasing the lock, right before esp_light_sleep_start(), where blocking is already
+// legal. ui_panel_resume() undoes both ui_panel_off() and this: its reset/init/disp-on sequence is
+// a superset of exiting SLPIN, so there is no separate wake path to write.
+void ui_panel_sleep(void);
