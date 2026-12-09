@@ -27,11 +27,17 @@ static const char *TAG = "ui";
 #define LCD_DRAW_ROWS   40
 #define LCD_TRANS_SZ    (LCD_H_RES * LCD_DRAW_ROWS * sizeof(uint16_t))
 
+// ST77916's own command 0x10 (SLEEP IN), sent by ui_panel_sleep(). No delay here — the caller's
+// 120 ms settle (the init table's SLPOUT carries the same figure) happens after the LVGL lock is
+// released, in power_idle_sleep.c's enter_dark_and_sleep().
+#define LCD_CMD_SLPIN   0x10
+
 #define TOUCH_I2C_HOST  I2C_NUM_0
 
 static esp_lcd_touch_handle_t   s_touch;
 static i2c_master_bus_handle_t  s_i2c_bus;   // shared with the haptic driver via ui_i2c_bus()
 static esp_lcd_panel_handle_t   s_panel;     // kept for ui_panel_resume() after a light-sleep wake
+static esp_lcd_panel_io_handle_t s_panel_io; // kept for ui_panel_sleep()'s own SLPIN command
 static lv_display_t            *s_disp;
 static lv_indev_t              *s_touch_indev;
 static bool                     s_touch_was_pressed;
@@ -59,6 +65,7 @@ static esp_lcd_panel_io_handle_t panel_io_init(void)
     esp_lcd_panel_io_spi_config_t io_config = ST77916_PANEL_IO_QSPI_CONFIG(BOARD_LCD_CS, NULL, NULL);
     io_config.trans_queue_depth = 2;   // let the next buffer queue while one flushes
     ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)LCD_HOST, &io_config, &io));
+    s_panel_io = io;   // kept for ui_panel_sleep()'s own SLPIN command
     return io;
 }
 
@@ -227,4 +234,24 @@ void ui_panel_resume(void)
     if (err == ESP_OK) { err = esp_lcd_panel_disp_on_off(s_panel, true); }
     if (err != ESP_OK) { ESP_LOGE(TAG, "ui_panel_resume: %s", esp_err_to_name(err)); }
     if (s_disp) { lv_obj_invalidate(lv_display_get_screen_active(s_disp)); }
+}
+
+// Stops the ST77916 scanning out GRAM. No delay, safe under the LVGL lock — the cable-dark
+// branch of power_idle_sleep_tick calls this alone, since mains power has no SLPIN settle to
+// honour and nothing here blocks.
+void ui_panel_off(void)
+{
+    if (s_panel == NULL) { return; }
+    esp_err_t err = esp_lcd_panel_disp_on_off(s_panel, false);
+    if (err != ESP_OK) { ESP_LOGE(TAG, "ui_panel_off: %s", esp_err_to_name(err)); }
+}
+
+// ui_panel_off() plus SLPIN. Still no delay and no lock juggling: the battery-only caller does
+// its 120 ms settle after releasing the LVGL lock, right before esp_light_sleep_start().
+void ui_panel_sleep(void)
+{
+    ui_panel_off();
+    if (s_panel_io == NULL) { return; }
+    esp_err_t err = esp_lcd_panel_io_tx_param(s_panel_io, LCD_CMD_SLPIN, NULL, 0);
+    if (err != ESP_OK) { ESP_LOGE(TAG, "ui_panel_sleep: %s", esp_err_to_name(err)); }
 }
