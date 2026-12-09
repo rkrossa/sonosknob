@@ -42,6 +42,13 @@ void power_idle_sleep_notify_touch_press(void);
 // dispatch that wakes the screen lands before or after the transition back to LIT completes.
 bool power_idle_sleep_consume_wake_swallow(void);
 
+// Call once at boot, before the first real input, when esp_sleep_get_wakeup_cause() reports
+// ESP_SLEEP_WAKEUP_EXT1 — a deep-sleep boot caused by the same knob/touch pins light sleep
+// wakes on. Arms the same one-shot latch power_idle_sleep_consume_wake_swallow() reports, so
+// the input that woke the board from deep sleep is swallowed exactly once, the same rule the
+// light-sleep wake already has.
+void power_idle_sleep_notify_deep_wake(void);
+
 // Call once per ~200 ms app tick (components/app/app_screen.c's app_screen_on_tick), after this
 // tick's input (if any) has already called power_idle_sleep_notify_input(). Blocks for the
 // whole sleep excursion when it enters DARK — but never while holding the LVGL lock (see

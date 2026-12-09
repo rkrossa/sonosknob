@@ -351,6 +351,13 @@ run_suite test_power_idle \
   "$ROOT/components/power/power_idle.c" \
   -I"$ROOT/components/power/include"
 
+# Battery-dark escalation: light sleep keeps re-arming until POWER_DEEP_SLEEP_AFTER_MS of
+# continuous dark, a gpio wake resets the stretch, only a timer wake can reach deep sleep.
+run_suite test_power_deep \
+  "$HOST/test_power_deep.c" \
+  "$ROOT/components/power/power_deep.c" \
+  -I"$ROOT/components/power/include"
+
 # The cable-vs-battery predicate: "on cable" until spec Open item 1 is measured, and the testctl
 # bench override that forces either answer.
 run_suite test_power_cable \
