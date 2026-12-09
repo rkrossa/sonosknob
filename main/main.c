@@ -3,6 +3,7 @@
 // backlight right after the display (the panel is dark until the LEDC channel drives it).
 #include "esp_log.h"
 #include "esp_heap_caps.h"
+#include "esp_sleep.h"
 #include "nvs_flash.h"
 #include "ui.h"
 #include "backlight.h"
@@ -10,6 +11,7 @@
 #include "net.h"
 #include "provision.h"
 #include "app.h"
+#include "power_idle_sleep.h"
 #ifdef CONFIG_KNOB_TESTCTL
 #include "testctl.h"
 #endif
@@ -43,6 +45,11 @@ void app_main(void)
     net_init();                    // Wi-Fi STA in the background
     provision_init();              // README item 4: knob's own AP when nothing is usable to join
     app_init();                    // screen + inputs + state machine
+    if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1) {
+        // Deep-sleep boot, woken by the same knob/touch pins light sleep wakes on — swallow this
+        // input exactly once, same latch as the light-sleep wake (power_idle_sleep.h).
+        power_idle_sleep_notify_deep_wake();
+    }
 #ifdef CONFIG_KNOB_TESTCTL
     testctl_init();                // dev-only serial console (verify-on-device skill)
 #endif

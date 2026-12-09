@@ -1,6 +1,7 @@
 // power_idle_sleep.c — see power_idle_sleep.h. ESP-IDF side of README item 5: drives
 // power_idle_decide()/power_cable_on() off board_power's ADC and performs the transition.
 #include "power_idle_sleep.h"
+#include "power_deep.h"
 #include "board.h"
 #include "board_power.h"
 #ifdef CONFIG_KNOB_POWER_DRAIN_RIG
@@ -31,6 +32,14 @@ static power_cable_override_t  s_override = POWER_CABLE_OVERRIDE_AUTO;
 static bool                    s_wake_swallow_pending;
 static void                  (*s_on_enter_dark)(void);
 static int                     s_last_median_mv;  // power_idle_sleep_mv()'s own answer
+static uint32_t                s_dark_ms;         // continuous-dark accumulator, power_deep's input
+static bool                    s_deep_wake_pending;      // logged once, a few ticks after boot
+static uint32_t                s_deep_wake_log_delay_ms;
+
+// A deep-sleep reboot's USB re-enumeration costs the host a few seconds to reattach — logging
+// the wake cause at boot is invisible from outside, so it waits this long and prints from the
+// tick instead. The only place the deep-sleep path is observable at all once it has happened.
+#define DEEP_WAKE_LOG_DELAY_MS 3000u
 
 // power_cable_on()'s own rolling window: a single board_power_read_mv() call can lie (spec Open
 // item 1), so the mv fed to power_cable_on() is the median of the last few ticks' readings, not
@@ -81,6 +90,13 @@ bool power_idle_sleep_consume_wake_swallow(void)
     return true;
 }
 
+void power_idle_sleep_notify_deep_wake(void)
+{
+    s_wake_swallow_pending = true;
+    s_deep_wake_pending = true;
+    s_deep_wake_log_delay_ms = 0;
+}
+
 power_idle_level_t power_idle_sleep_level(void) { return s_level; }
 
 bool power_idle_sleep_on_cable(void) { return s_on_cable; }
@@ -106,10 +122,33 @@ static void disarm_wake_sources(void)
     gpio_wakeup_disable(BOARD_TOUCH_INT);
 }
 
+// Deep sleep has no gpio_wakeup_enable — EXT1 is the RTC-domain equivalent, same three pins,
+// same ANY_LOW (all three rest high on their pull-ups, spec Open item 3). GPIO 7/8/9 are all
+// RTC-capable on the S3 (SOC_RTCIO_PIN_COUNT 22 covers GPIO0-21, rtc_io_channel.h confirms 7/8/9
+// each have a channel), so esp_sleep_enable_ext1_wakeup_io never fails here.
+static void arm_deep_wake_sources(void)
+{
+    uint64_t mask = (1ULL << BOARD_KNOB_A) | (1ULL << BOARD_KNOB_B) | (1ULL << BOARD_TOUCH_INT);
+    esp_sleep_enable_ext1_wakeup_io(mask, ESP_EXT1_WAKEUP_ANY_LOW);
+}
+
+static power_deep_wake_cause_t wake_cause(void)
+{
+    return esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER
+        ? POWER_DEEP_WAKE_TIMER : POWER_DEEP_WAKE_GPIO;
+}
+
 // Blocks for the whole excursion. Called with the LVGL lock held (app_screen_on_tick runs as an
 // lv_timer callback); releases it before esp_light_sleep_start() and reacquires it before
 // returning, so nothing ever blocks while holding it (ui_lock/ui_unlock wrap a recursive mutex —
 // see components/ui/ui.c — so an extra release/reacquire pair from inside the callback is sound).
+//
+// Loops internally: alongside the gpio wake sources, every light-sleep call also arms a timer
+// for the remaining time to POWER_DEEP_SLEEP_AFTER_MS. A timer wake that has not yet reached the
+// threshold is not a real wake — nothing in the UI stirs, the loop just re-arms and goes back to
+// sleep with the accumulator (power_deep_decide) carried forward. A timer wake that reaches the
+// threshold calls esp_deep_sleep_start() instead (never returns — the board reboots). Only a
+// genuine gpio wake exits the loop and falls through to the ordinary wake-up bookkeeping below.
 static uint32_t enter_dark_and_sleep(void)
 {
     if (s_on_enter_dark) { s_on_enter_dark(); }   // README item 8's NVS compare, one more time
@@ -118,19 +157,40 @@ static uint32_t enter_dark_and_sleep(void)
     ui_suspend();
     ui_panel_sleep();
     knob_pause();
-    arm_wake_sources();
 
     int64_t before_us = esp_timer_get_time();
     ui_unlock();
     vTaskDelay(pdMS_TO_TICKS(LCD_SLPIN_SETTLE_MS));   // ST77916 SLPIN settle, legal to block here
-    esp_err_t err = esp_light_sleep_start();
+
+    s_dark_ms = 0;   // fresh excursion chain — power_idle already just transitioned into DARK
+    power_deep_wake_cause_t cause;
+    for (;;) {
+        uint32_t remaining_ms = s_dark_ms < POWER_DEEP_SLEEP_AFTER_MS
+            ? POWER_DEEP_SLEEP_AFTER_MS - s_dark_ms : 0;
+        arm_wake_sources();
+        esp_sleep_enable_timer_wakeup((uint64_t)remaining_ms * 1000ULL);
+
+        int64_t excursion_before_us = esp_timer_get_time();
+        esp_err_t err = esp_light_sleep_start();
+        uint32_t excursion_ms = (uint32_t)((esp_timer_get_time() - excursion_before_us) / 1000);
+        if (err != ESP_OK) { ESP_LOGW(TAG, "esp_light_sleep_start: %s", esp_err_to_name(err)); }
+        disarm_wake_sources();
+
+        cause = wake_cause();
+        power_deep_result_t deep = power_deep_decide(cause, s_dark_ms, excursion_ms);
+        s_dark_ms = deep.dark_ms;
+        if (deep.deep_sleep) {
+            ESP_LOGI(TAG, "dark %u ms — deep sleep", (unsigned)s_dark_ms);
+            arm_deep_wake_sources();
+            esp_deep_sleep_start();   // never returns
+        }
+        if (cause == POWER_DEEP_WAKE_GPIO) { break; }
+    }
+    uint32_t slept_ms = (uint32_t)((esp_timer_get_time() - before_us) / 1000);
+
     if (!ui_lock(1000)) {
         ESP_LOGE(TAG, "no LVGL lock after wake — screen will not update");
     }
-    uint32_t slept_ms = (uint32_t)((esp_timer_get_time() - before_us) / 1000);
-    if (err != ESP_OK) { ESP_LOGW(TAG, "esp_light_sleep_start: %s", esp_err_to_name(err)); }
-
-    disarm_wake_sources();
     knob_resume();
     knob_take_steps();   // discard whatever woke it — a detent mid-turn is lost, not replayed
     ui_resume();
@@ -143,6 +203,14 @@ static uint32_t enter_dark_and_sleep(void)
 
 power_idle_sleep_result_t power_idle_sleep_tick(uint32_t elapsed_ms)
 {
+    if (s_deep_wake_pending) {
+        s_deep_wake_log_delay_ms += elapsed_ms;
+        if (s_deep_wake_log_delay_ms >= DEEP_WAKE_LOG_DELAY_MS) {
+            ESP_LOGI(TAG, "booted from deep sleep: EXT1 wake (knob or touch)");
+            s_deep_wake_pending = false;
+        }
+    }
+
     s_ms_since_input += elapsed_ms;
 
     int mv;
